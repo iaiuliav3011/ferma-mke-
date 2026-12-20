@@ -428,7 +428,7 @@ with tab1:
     )
     
 
-        with tab2:
+    with tab2:
         st.subheader("Плоская расчётная схема конструкции (X–Z)")
         fig2d_scheme = go.Figure()
 

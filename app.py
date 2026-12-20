@@ -517,11 +517,14 @@ def pick_worst_check_by_rsu(elem_idx, N_ref, k_str_ref, k_stab_ref, k_lam_ref, k
     return best
 
 try:
-    nodes_df.columns = [str(c).replace("X, м", "Х, м").replace("Y, м", "Ү, м") for c in nodes_df.columns]
-    nodes_df = nodes_df.rename(columns={"Ү, м": "Y, м"})
-    for col_x_candidate in ["X, м", "Х, м"]:
-        if col_x_candidate in nodes_df.columns and col_x_candidate != "Х, м":
-            nodes_df = nodes_df.rename(columns={col_x_candidate: "Х, м"})
+    nodes_df = nodes_df.copy()
+    for c in list(nodes_df.columns):
+        if str(c).strip() in ("X, м", "Х, м"):
+            nodes_df["X, м"] = nodes_df[c]
+            nodes_df["Х, м"] = nodes_df[c]
+        if str(c).strip() in ("Y, м", "Ү, м"):
+            nodes_df["Y, м"] = nodes_df[c]
+            nodes_df["Ү, м"] = nodes_df[c]
 
     nodes_res, elems_res = run_fem_analysis(
         nodes_df, elements_df, loads_df,

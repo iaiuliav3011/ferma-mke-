@@ -122,12 +122,21 @@ def get_preset_data(preset_name):
         return nodes, elements, loads
 
 def get_section_properties(category, profile):
-    cat_dict = SORTAMENT.get(category, {})
-    if profile in cat_dict:
-        return cat_dict[profile]
-    if cat_dict:
-        first_key = next(iter(cat_dict))
-        return cat_dict[first_key]
+    cat_obj = SORTAMENT.get(category, {})
+    if isinstance(cat_obj, pd.DataFrame):
+        sub = cat_obj[cat_obj.iloc[:, 0].astype(str) == str(profile)]
+        row = sub.iloc[0] if not sub.empty else cat_obj.iloc[0]
+        vals = [float(x) for x in row.iloc[1:4]]
+        return (vals[0], vals[1], vals[2] if len(vals) > 2 else vals[0] * 0.785)
+    if isinstance(cat_obj, dict):
+        item = cat_obj.get(profile) or (next(iter(cat_obj.values())) if cat_obj else None)
+        if isinstance(item, dict):
+            a = float(item.get("A", item.get("area", 10.0)))
+            i = float(item.get("i_min", item.get("imin", item.get("i", 2.0))))
+            m = float(item.get("mass", item.get("m", a * 0.785)))
+            return (a, i, m)
+        if isinstance(item, (list, tuple)):
+            return (float(item[0]), float(item[1]), float(item[2]) if len(item) > 2 else float(item[0]) * 0.785)
     return (10.0, 2.0, 7.85)
 
 def calc_phi_sp(lam, Ry, E=206000.0):
@@ -378,18 +387,30 @@ with tab1:
     rsu_df = st.data_editor(st.session_state["rsu_df"], num_rows="dynamic", use_container_width=True, key="ed_rsu")
     st.session_state["rsu_df"] = rsu_df
 
-    with st.expander("Справочник доступного сортамента"):
+        with st.expander("Справочник доступного сортамента"):
         sort_rows = []
-        for cat_name, profs in SORTAMENT.items():
-            for p_name, (area_v, imin_v, mass_v) in profs.items():
-                sort_rows.append({
-                    "Категория": cat_name,
-                    "Профиль": p_name,
-                    "Площадь A, см²": area_v,
-                    "Радиус инерции i_min, см": imin_v,
-                    "Масса, кг/м": mass_v,
-                })
-        st.dataframe(pd.DataFrame(sort_rows), use_container_width=True, height=250, hide_index=True)
+        if isinstance(SORTAMENT, dict):
+            for cat_name, profs in SORTAMENT.items():
+                if isinstance(profs, pd.DataFrame):
+                    for _, r_p in profs.iterrows():
+                        sort_rows.append({"Категория": cat_name, "Профиль": r_p.iloc[0], "Параметры": str(list(r_p.iloc[1:]))})
+                elif isinstance(profs, dict):
+                    for p_name, vals in profs.items():
+                        if isinstance(vals, (list, tuple)) and len(vals) >= 2:
+                            sort_rows.append({
+                                "Категория": cat_name,
+                                "Профиль": p_name,
+                                "Площадь A, см²": vals[0],
+                                "Радиус инерции i_min, см": vals[1],
+                                "Масса, кг/м": vals[2] if len(vals) > 2 else round(float(vals[0]) * 0.785, 2),
+                            })
+                        else:
+                            sort_rows.append({"Категория": cat_name, "Профиль": p_name, "Параметры": str(vals)})
+        if sort_rows:
+            st.dataframe(pd.DataFrame(sort_rows), use_container_width=True, height=250, hide_index=True)
+        else:
+            st.write(SORTAMENT)
+
 try:
     nodes_res, elems_res = run_fem_analysis(
         nodes_df, elements_df, loads_df,

@@ -857,7 +857,7 @@ with tab1:
             file_name="Ведомость_проверок_СП16_ферма.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
-except Exception as err:
+  except Exception as err:
     st.error(f"Ошибка расчета: {err}")
 
 

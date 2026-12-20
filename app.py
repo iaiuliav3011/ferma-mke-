@@ -387,7 +387,7 @@ with tab1:
     rsu_df = st.data_editor(st.session_state["rsu_df"], num_rows="dynamic", use_container_width=True, key="ed_rsu")
     st.session_state["rsu_df"] = rsu_df
 
-        with st.expander("Справочник доступного сортамента"):
+    with st.expander("Справочник доступного сортамента"):
         sort_rows = []
         if isinstance(SORTAMENT, dict):
             for cat_name, profs in SORTAMENT.items():

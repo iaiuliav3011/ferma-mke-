@@ -428,230 +428,108 @@ with tab1:
     )
     
 
-    with c2:
-        st.subheader("Стержни и профили")
-        elements_df = st.data_editor(
-            st.session_state["elements_df"],
-            num_rows="dynamic",
-            use_container_width=True,
-            key="editor_elements"
-        )
-        with st.expander("📋 Справочник доступного сортамента"):
-            sort_rows = [
-                {
-                    "Профиль": k,
-                    "A, см²": v[0],
-                    "b, мм": v[1],
-                    "h, мм": v[2],
-                    "i_min, см": v[3],
-                }
-                for k, v in SORTAMENT.items()
-                if isinstance(v, (tuple, list)) and len(v) >= 4
-            ]
-            st.dataframe(pd.DataFrame(sort_rows), use_container_width=True, height=280, hide_index=True)
-
-def compute_combo_forces(
-    nodes_df, elems_df, loads_df, rsu_df,
-    steel_grade, gamma_c, add_self_weight, span_m, defl_ratio
-):
-    """Считает усилия N (кН) по каждому загружению L1/L2/L3 и формирует РСУ."""
-    ldf = loads_df.copy()
-    if "Загружение" not in ldf.columns:
-        ldf["Загружение"] = "L1"
-    ldf["Загружение"] = ldf["Загружение"].astype(str).str.strip()
-
-    n_el = len(elems_df)
-    case_forces = {}
-
-    for case_name, sw_flag in [("L1", add_self_weight), ("L2", False), ("L3", False)]:
-        sub_loads = ldf[ldf["Загружение"] == case_name]
-        if sub_loads.empty and not sw_flag:
-            case_forces[case_name] = [0.0] * n_el
-        else:
-            _, el_res_case = run_fem_analysis(
-                nodes_df, elems_df, sub_loads,
-                steel_grade, gamma_c, sw_flag, span_m, defl_ratio
-            )
-            case_forces[case_name] = el_res_case["Усилие N, кН"].astype(float).tolist()
-
-    combos = {}
-    for _, rr in rsu_df.dropna(subset=["Сочетание"]).iterrows():
-        cname = str(rr["Сочетание"]).strip()
-        if not cname:
-            continue
-        k1 = float(rr.get("k_L1", 0.0) or 0.0)
-        k2 = float(rr.get("k_L2", 0.0) or 0.0)
-        k3 = float(rr.get("k_L3", 0.0) or 0.0)
-        f_comb = [
-            k1 * case_forces["L1"][i] + k2 * case_forces["L2"][i] + k3 * case_forces["L3"][i]
-            for i in range(n_el)
-        ]
-        combos[cname] = (rr, f_comb)
-    return combos
-
-def pick_worst_check_by_rsu(elem_idx, N_ref, k_str_ref, k_stab_ref, k_lam_ref, k_loc_ref, combos):
-    """Выбирает наихудший K_исп и имя сочетания [L1+L3] по каждой группе проверок ferma-mke."""
-    best = {
-        "str": (0.0, "—"),
-        "stab": (0.0, "—"),
-        "lam": (0.0, "—"),
-        "loc": (0.0, "—"),
-    }
-    denom = abs(N_ref) if abs(N_ref) > 1e-6 else 1.0
-    for cname, (rr, f_comb) in combos.items():
-        N_kn = f_comb[elem_idx]
-        ratio = abs(N_kn) / denom if abs(N_ref) > 1e-6 else 1.0
-        k_str_c = k_str_ref * ratio
-        k_stab_c = k_stab_ref * ratio if N_kn < -0.05 else 0.0
-        k_lam_c = k_lam_ref
-        k_loc_c = k_loc_ref * ratio if N_kn < -0.05 else 0.0
-
-        if bool(rr.get("Прочность и N+M (пп. 7.1.1, 9.1.1)", True)) and k_str_c >= best["str"][0]:
-            best["str"] = (k_str_c, cname)
-        if bool(rr.get("Устойчивость XOY/XOZ (пп. 7.1.3, 7.2.2)", True)) and k_stab_c >= best["stab"][0]:
-            best["stab"] = (k_stab_c, cname)
-        if bool(rr.get("Гибкость (п. 10.4.1)", True)) and k_lam_c >= best["lam"][0]:
-            best["lam"] = (k_lam_c, cname)
-        if bool(rr.get("Местная уст. стенки/полки (п. 7.3)", True)) and k_loc_c >= best["loc"][0]:
-            best["loc"] = (k_loc_c, cname)
-    return best
-
-try:
-    nodes_df = nodes_df.copy()
-    for c in list(nodes_df.columns):
-        if str(c).strip() in ("X, м", "Х, м"):
-            nodes_df["X, м"] = nodes_df[c]
-            nodes_df["Х, м"] = nodes_df[c]
-        if str(c).strip() in ("Y, м", "Ү, м"):
-            nodes_df["Y, м"] = nodes_df[c]
-            nodes_df["Ү, м"] = nodes_df[c]
-
-    nodes_res, elems_res = run_fem_analysis(
-        nodes_df, elements_df, loads_df,
-        steel_grade, gamma_c, add_self_weight, span_m, defl_ratio
-    )
-    with tab2:
+        with tab2:
         st.subheader("Плоская расчётная схема конструкции (X–Z)")
         fig2d_scheme = go.Figure()
 
-        for _, row in elems_res.iterrows():
-            p1, p2 = row["_p1"], row["_p2"]
-            N_val = row["Усилие N, кН"]
-            st_num = int(row["Стержень"])
-            color = "royalblue" if N_val > 0.05 else ("crimson" if N_val < -0.05 else "gray")
-
+        # Отрисовка стержней
+        for _, el in elems_res.iterrows():
+            p1, p2 = el["_p1"], el["_p2"]
+            n_val = float(el["Усилие N, кН"])
+            c_line = "#1f77b4" if n_val > 0.05 else ("#d62728" if n_val < -0.05 else "#7f7f7f")
             fig2d_scheme.add_trace(go.Scatter(
-                x=[p1[0], p2[0]],
-                y=[p1[2], p2[2]],
+                x=[p1[0], p2[0]], y=[p1[2], p2[2]],
                 mode="lines",
-                line=dict(color=color, width=3.5),
-                name=f"Стержень {st_num}: N = {N_val:.2f} кН",
-                hoverinfo="name",
+                line=dict(color=c_line, width=3),
+                hoverinfo="text",
+                text=f"Стержень {int(el['Стержень'])}: N = {n_val:.2f} кН",
+                showlegend=False
+            ))
+            xm, zm = (p1[0] + p2[0]) / 2.0, (p1[2] + p2[2]) / 2.0
+            fig2d_scheme.add_annotation(
+                x=xm, y=zm,
+                text=f"<b>{int(el['Стержень'])}</b>",
+                showarrow=False,
+                font=dict(size=10, color=c_line),
+                bgcolor="rgba(255,255,255,0.75)"
+            )
+
+        # Отрисовка узлов и опор
+        x_col_n = "Х, м" if "Х, м" in nodes_df.columns else "X, м"
+        node_coords = {}
+        for _, nd in nodes_df.iterrows():
+            nid = int(nd["Узел"])
+            nx0, nz0 = float(nd[x_col_n]), float(nd["Z, м"])
+            node_coords[nid] = (nx0, nz0)
+            is_sup = bool(nd.get("Опора X", False)) or bool(nd.get("Опора Z", False))
+            fig2d_scheme.add_trace(go.Scatter(
+                x=[nx0], y=[nz0],
+                mode="markers+text",
+                marker=dict(
+                    size=11 if is_sup else 7,
+                    symbol="triangle-up" if is_sup else "circle",
+                    color="#d62728" if is_sup else "#111111"
+                ),
+                text=[f" {nid}"],
+                textposition="top right",
+                textfont=dict(size=10, color="#111111"),
                 showlegend=False
             ))
 
-            # На схеме оставляем только номер стержня (без значения усилия)
-            t_pos = 0.32 if row.get("Группа") == "Раскос" else 0.50
-            tx = p1[0] + t_pos * (p2[0] - p1[0])
-            tz = p1[2] + t_pos * (p2[2] - p1[2])
-            fig2d_scheme.add_annotation(
-                x=tx, y=tz,
-                text=f"<b>{st_num}</b>",
-                showarrow=False,
-                font=dict(size=10, color=color),
-                bgcolor="rgba(255, 255, 255, 0.85)",
-                borderpad=1.5
-            )
+        # Отрисовка приложенных узловых нагрузок
+        case_colors = {"L1": "#1f77b4", "L2": "#ff7f0e", "L3": "#2ca02c"}
+        for _, ld in loads_df.iterrows():
+            nid = int(ld["Узел"])
+            if nid not in node_coords:
+                continue
+            nx0, nz0 = node_coords[nid]
+            fx = float(ld.get("Fx, кН", 0.0) or 0.0)
+            fz = float(ld.get("Fz, кН", 0.0) or 0.0)
+            l_tag = str(ld.get("Загружение", "L1")).strip()
+            c_arr = case_colors.get(l_tag, "purple")
 
-        fig2d_scheme.add_trace(go.Scatter(
-            x=nodes_res["X, м"],
-            y=nodes_res["Z, м"],
-            mode="markers+text",
-            text=nodes_res["Узел"].astype(int).astype(str),
-            textposition="top center",
-            textfont=dict(size=11, color="black"),
-            marker=dict(size=7, color="black"),
-            name="Узлы",
-            hoverinfo="text",
-            showlegend=False
-        ))
+            if abs(fz) > 1e-3:
+                dz_arr = 0.65 if fz < 0 else -0.65
+                fig2d_scheme.add_annotation(
+                    x=nx0, y=nz0, ax=nx0, ay=nz0 + dz_arr,
+                    xref="x", yref="y", axref="x", ayref="y",
+                    showarrow=True, arrowhead=2, arrowsize=1.3, arrowwidth=2.2,
+                    arrowcolor=c_arr
+                )
+                fig2d_scheme.add_annotation(
+                    x=nx0, y=nz0 + dz_arr + (0.14 if dz_arr > 0 else -0.14),
+                    text=f"<b>[{l_tag}] Fz={fz:g} кН</b>",
+                    showarrow=False,
+                    font=dict(size=9, color=c_arr),
+                    bgcolor="rgba(255,255,255,0.8)"
+                )
 
-        for _, n_in in nodes_df.iterrows():
-            ox, oz = float(n_in["X, м"]), float(n_in["Z, м"])
-            if bool(n_in.get("Опора X", False)) and bool(n_in.get("Опора Z", False)):
-                fig2d_scheme.add_trace(go.Scatter(
-                    x=[ox], y=[oz - 0.14], mode="markers",
-                    marker=dict(symbol="triangle-up", size=14, color="crimson"),
-                    hoverinfo="skip", showlegend=False
-                ))
-            elif bool(n_in.get("Опора Z", False)):
-                fig2d_scheme.add_trace(go.Scatter(
-                    x=[ox], y=[oz - 0.14], mode="markers",
-                    marker=dict(symbol="triangle-up", size=14, color="darkorange"),
-                    hoverinfo="skip", showlegend=False
-                ))
+            if abs(fx) > 1e-3:
+                dx_arr = -0.65 if fx > 0 else 0.65
+                fig2d_scheme.add_annotation(
+                    x=nx0, y=nz0, ax=nx0 + dx_arr, ay=nz0,
+                    xref="x", yref="y", axref="x", ayref="y",
+                    showarrow=True, arrowhead=2, arrowsize=1.3, arrowwidth=2.2,
+                    arrowcolor=c_arr
+                )
+                fig2d_scheme.add_annotation(
+                    x=nx0 + dx_arr, y=nz0 + 0.16,
+                    text=f"<b>[{l_tag}] Fx={fx:g} кН</b>",
+                    showarrow=False,
+                    font=dict(size=9, color=c_arr),
+                    bgcolor="rgba(255,255,255,0.8)"
+                )
 
-            # Отрисовка приложенных нагрузок на схеме (X-Z)
-    node_coords = {
-        int(r["Узел"]): (float(r["Х, м"]), float(r["Z, м"]))
-        for _, r in nodes_df.iterrows()
-    }
-    case_colors = {"L1": "#1f77b4", "L2": "#ff7f0e", "L3": "#2ca02c"}
-
-    for _, ld in loads_df.iterrows():
-        nid = int(ld["Узел"])
-        if nid not in node_coords:
-            continue
-        nx0, nz0 = node_coords[nid]
-        fx = float(ld.get("Fx, кН", 0.0) or 0.0)
-        fz = float(ld.get("Fz, кН", 0.0) or 0.0)
-        l_tag = str(ld.get("Загружение", "L1")).strip()
-        c_arr = case_colors.get(l_tag, "purple")
-
-        if abs(fz) > 1e-3:
-            dz_arr = 0.65 if fz < 0 else -0.65
-            fig2d_scheme.add_annotation(
-                x=nx0, y=nz0,
-                ax=nx0, ay=nz0 + dz_arr,
-                xref="x", yref="y", axref="x", ayref="y",
-                showarrow=True, arrowhead=2, arrowsize=1.3, arrowwidth=2.2,
-                arrowcolor=c_arr
-            )
-            fig2d_scheme.add_annotation(
-                x=nx0, y=nz0 + dz_arr + (0.14 if dz_arr > 0 else -0.14),
-                text=f"<b>[{l_tag}] Fz={fz:g} кН</b>",
-                showarrow=False,
-                font=dict(size=9, color=c_arr),
-                bgcolor="rgba(255,255,255,0.8)"
-            )
-
-        if abs(fx) > 1e-3:
-            dx_arr = -0.65 if fx > 0 else 0.65
-            fig2d_scheme.add_annotation(
-                x=nx0, y=nz0,
-                ax=nx0 + dx_arr, ay=nz0,
-                xref="x", yref="y", axref="x", ayref="y",
-                showarrow=True, arrowhead=2, arrowsize=1.3, arrowwidth=2.2,
-                arrowcolor=c_arr
-            )
-            fig2d_scheme.add_annotation(
-                x=nx0 + dx_arr, y=nz0 + 0.16,
-                text=f"<b>[{l_tag}] Fx={fx:g} кН</b>",
-                showarrow=False,
-                font=dict(size=9, color=c_arr),
-                bgcolor="rgba(255,255,255,0.8)"
-            )
         fig2d_scheme.update_layout(
             xaxis=dict(title="X, м", showgrid=True, zeroline=False),
             yaxis=dict(title="Z, м", showgrid=True, zeroline=False, scaleanchor="x", scaleratio=1),
-            height=460,
+            height=480,
             margin=dict(l=20, r=20, t=20, b=20),
             plot_bgcolor="white"
         )
-        st.plotly_chart(fig2d_scheme, use_container_width=True, key="flat_scheme_only_tab2")
-        st.caption("🔵 Синий — растяжение, 🔴 Красный — сжатие, ⚪ Серый — нулевой стержень. Цифрами показаны номера узлов (чёрным) и стержней (цветные).")
+        st.plotly_chart(fig2d_scheme, use_container_width=True)
+        st.caption("🔵 Синий — растяжение, 🔴 Красный — сжатие, ⚪ Серый — нулевой стержень. Стрелками показаны приложенные нагрузки.")
 
-        # Таблица усилий по стержням прямо под схемой
         st.subheader("Усилия в стержнях фермы")
         forces_table = pd.DataFrame({
             "№ стержня": elems_res["Стержень"].astype(int),

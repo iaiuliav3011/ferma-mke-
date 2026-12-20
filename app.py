@@ -524,10 +524,7 @@ try:
             nodes_df = nodes_df.rename(columns={col_x_candidate: "Х, м"})
 
     nodes_res, elems_res = run_fem_analysis(
-        nodes_df,
-        elements_df,
-        loads_df,
-
+        nodes_df, elements_df, loads_df,
         steel_grade, gamma_c, add_self_weight, span_m, defl_ratio
     )
     with tab2:

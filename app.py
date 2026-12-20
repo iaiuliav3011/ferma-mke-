@@ -409,16 +409,15 @@ with tab1:
             "Гибкость (п. 10.4.1)",
             "Местная уст. стенки/полки (п. 7.3)",
          ]
-         st.session_state["rsu_df"] = pd.DataFrame([
-             ["L1",       1.0, 0.0, 0.0, True, True, True, True],
-             ["L2",       0.0, 1.0, 0.0, True, True, True, True],
-             ["L3",       0.0, 0.0, 1.0, True, True, True, True],
-             ["L1+L2",    1.0, 1.0, 0.0, True, True, True, True],
-             ["L1+L3",    1.0, 0.0, 1.0, True, True, True, True],
-             ["L2+L3",    0.0, 1.0, 1.0, True, True, True, True],
-             ["L1+L2+L3", 1.0, 1.0, 1.0, True, True, True, True],
-          ], columns=_rsu_cols)
-
+        st.session_state["rsu_df"] = pd.DataFrame([
+            ["L1", 1.0, 0.0, 0.0, True, True, True, True],
+            ["L2", 0.0, 1.0, 0.0, True, True, True, True],
+            ["L3", 0.0, 0.0, 1.0, True, True, True, True],
+            ["L1+L2", 1.0, 1.0, 0.0, True, True, True, True],
+            ["L1+L3", 1.0, 0.0, 1.0, True, True, True, True],
+            ["L2+L3", 0.0, 1.0, 1.0, True, True, True, True],
+            ["L1+L2+L3", 1.0, 1.0, 1.0, True, True, True, True],
+        ], columns=_rsu_cols)
 
     rsu_df = st.data_editor(
         st.session_state["rsu_df"],

@@ -362,7 +362,7 @@ with st.sidebar:
 
 tab1, tab2, tab3, tab4 = st.tabs([
     "📋 Редактор геометрии и нагрузок",
-    "🧊 3D-модель и усилия",
+    "🧊 Модель и усилия",
     "📐 2D-эпюры усилий и напряжений",
     "📊 Ведомость проверок (1 и 2 ГПС)"
 ])
@@ -465,8 +465,11 @@ with tab1:
             ]
             st.dataframe(pd.DataFrame(sort_rows), use_container_width=True, height=280, hide_index=True)
 
-def compute_combo_forces(nodes_df, elems_df, loads_df, profiles_list, rsu_df, add_sw=False, base_forces=None):
-    """Возвращает словарь {название_сочетания: (строка_rsu, список_усилий_N_кН)} для ferma-mke."""
+def compute_combo_forces(
+    nodes_df, elems_df, loads_df, rsu_df,
+    steel_grade, gamma_c, add_self_weight, span_m, defl_ratio
+):
+    """Считает усилия N (кН) по каждому загружению L1/L2/L3 и формирует РСУ."""
     ldf = loads_df.copy()
     if "Загружение" not in ldf.columns:
         ldf["Загружение"] = "L1"
@@ -474,17 +477,17 @@ def compute_combo_forces(nodes_df, elems_df, loads_df, profiles_list, rsu_df, ad
 
     n_el = len(elems_df)
     case_forces = {}
-    if "solve_truss_fem" in globals():
-        for case_name, sw_flag in [("L1", add_sw), ("L2", False), ("L3", False)]:
-            sub_loads = ldf[ldf["Загружение"] == case_name]
-            if sub_loads.empty and not sw_flag:
-                case_forces[case_name] = [0.0] * n_el
-            else:
-                _, f_case, _ = solve_truss_fem(nodes_df, elems_df, sub_loads, profiles_list, add_sw=sw_flag)
-                case_forces[case_name] = list(f_case)
-    else:
-        bf = list(base_forces) if base_forces is not None else [0.0] * n_el
-        case_forces = {"L1": bf, "L2": bf, "L3": bf}
+
+    for case_name, sw_flag in [("L1", add_self_weight), ("L2", False), ("L3", False)]:
+        sub_loads = ldf[ldf["Загружение"] == case_name]
+        if sub_loads.empty and not sw_flag:
+            case_forces[case_name] = [0.0] * n_el
+        else:
+            _, el_res_case = run_fem_analysis(
+                nodes_df, elems_df, sub_loads,
+                steel_grade, gamma_c, sw_flag, span_m, defl_ratio
+            )
+            case_forces[case_name] = el_res_case["Усилие N, кН"].astype(float).tolist()
 
     combos = {}
     for _, rr in rsu_df.dropna(subset=["Сочетание"]).iterrows():
@@ -500,7 +503,6 @@ def compute_combo_forces(nodes_df, elems_df, loads_df, profiles_list, rsu_df, ad
         ]
         combos[cname] = (rr, f_comb)
     return combos
-
 
 def pick_worst_check_by_rsu(elem_idx, N_ref, k_str_ref, k_stab_ref, k_lam_ref, k_loc_ref, combos):
     """Выбирает наихудший K_исп и имя сочетания [L1+L3] по каждой группе проверок ferma-mke."""
@@ -598,6 +600,56 @@ try:
                     hoverinfo="skip", showlegend=False
                 ))
 
+            # Отрисовка приложенных нагрузок на схеме (X-Z)
+    node_coords = {
+        int(r["Узел"]): (float(r["Х, м"]), float(r["Z, м"]))
+        for _, r in nodes_df.iterrows()
+    }
+    case_colors = {"L1": "#1f77b4", "L2": "#ff7f0e", "L3": "#2ca02c"}
+
+    for _, ld in loads_df.iterrows():
+        nid = int(ld["Узел"])
+        if nid not in node_coords:
+            continue
+        nx0, nz0 = node_coords[nid]
+        fx = float(ld.get("Fx, кН", 0.0) or 0.0)
+        fz = float(ld.get("Fz, кН", 0.0) or 0.0)
+        l_tag = str(ld.get("Загружение", "L1")).strip()
+        c_arr = case_colors.get(l_tag, "purple")
+
+        if abs(fz) > 1e-3:
+            dz_arr = 0.65 if fz < 0 else -0.65
+            fig2d_scheme.add_annotation(
+                x=nx0, y=nz0,
+                ax=nx0, ay=nz0 + dz_arr,
+                xref="x", yref="y", axref="x", ayref="y",
+                showarrow=True, arrowhead=2, arrowsize=1.3, arrowwidth=2.2,
+                arrowcolor=c_arr
+            )
+            fig2d_scheme.add_annotation(
+                x=nx0, y=nz0 + dz_arr + (0.14 if dz_arr > 0 else -0.14),
+                text=f"<b>[{l_tag}] Fz={fz:g} кН</b>",
+                showarrow=False,
+                font=dict(size=9, color=c_arr),
+                bgcolor="rgba(255,255,255,0.8)"
+            )
+
+        if abs(fx) > 1e-3:
+            dx_arr = -0.65 if fx > 0 else 0.65
+            fig2d_scheme.add_annotation(
+                x=nx0, y=nz0,
+                ax=nx0 + dx_arr, ay=nz0,
+                xref="x", yref="y", axref="x", ayref="y",
+                showarrow=True, arrowhead=2, arrowsize=1.3, arrowwidth=2.2,
+                arrowcolor=c_arr
+            )
+            fig2d_scheme.add_annotation(
+                x=nx0 + dx_arr, y=nz0 + 0.16,
+                text=f"<b>[{l_tag}] Fx={fx:g} кН</b>",
+                showarrow=False,
+                font=dict(size=9, color=c_arr),
+                bgcolor="rgba(255,255,255,0.8)"
+            )
         fig2d_scheme.update_layout(
             xaxis=dict(title="X, м", showgrid=True, zeroline=False),
             yaxis=dict(title="Z, м", showgrid=True, zeroline=False, scaleanchor="x", scaleratio=1),
